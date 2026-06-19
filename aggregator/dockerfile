@@ -1,0 +1,22 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependensi sistem
+RUN apt-get update && apt-get install -y libpq-dev gcc && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# PENTING: Memaksa Python mengenali folder root
+ENV PYTHONPATH=/app
+
+# --- TAMBAHKAN INI UNTUK NON-ROOT USER ---
+RUN useradd -m appuser && chown -R appuser /app
+USER appuser
+# -----------------------------------------
+
+# Menjalankan main.py yang berada di luar folder src
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]

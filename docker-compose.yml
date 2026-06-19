@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # 1. Database Relasional (Storage)
+  storage:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: db
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports: [] # Sesuai instruksi: tidak ada port keluar ke layanan eksternal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Message Broker (Antrean)
+  broker:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - broker_data:/data
+    ports: [] # Sesuai instruksi: internal network saja
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 3. Layanan Utama API & Consumer
+  aggregator:
+    build:
+      context: ./aggregator
+      dockerfile: dockerfile # Sesuai penamaan persis di struktur foldermu
+    image: uts-aggregator:latest
+    depends_on:
+      storage:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      # Format: postgresql://[user]:[password]@[host]:[port]/[database]
+      - DATABASE_URL=postgresql://user:pass@storage:5432/db
+      - BROKER_URL=redis://broker:6379/0
+    ports:
+      - "8080:8080" # Expose untuk demo lokal (akses via browser/Postman)
+      # Tambahkan parameter --workers 4 di akhir baris ini
+   # Gabungan dengan trik nomor 1
+    command: uvicorn main:app --host 0.0.0.0 --port 8080 --workers 4 --log-level warning
+    volumes:
+      - ./tests:/app/tests
+
+  # 4. Generator Event (Simulator)
+  publisher:
+    build:
+      context: ./publisher
+      dockerfile: dockerfile
+    image: uts-publisher:latest
+    depends_on:
+      - aggregator
+    command: ["tail", "-f", "/dev/null"]
+    environment:
+      # Publisher menembak ke jaringan internal aggregator
+      - TARGET_URL=http://aggregator:8080/publish
+      # Konfigurasi tambahan agar bisa diatur dari luar
+      - BATCH_SIZE=100
+      - DUPLICATE_RATIO=0.3 # Simulasi 30% duplikasi sesuai syarat tugas
+
+  # Layanan Tambahan untuk Stress Testing 20.000 Data
+  k6:
+    image: grafana/k6:latest
+    volumes:
+      - ./k6:/k6
+    command: run /k6/stress_test.js
+
+volumes:
+  # Named volumes wajib untuk membuktikan data persisten walau container dihapus
+  pg_data:
+    name: uts_pg_data
+  broker_data:
+    name: uts_broker_data
